@@ -1,0 +1,14 @@
+# Large analysis inputs distributed separately
+/data/network/RBPshRNAKD_salmon_lfc_pc_likeValcarcel.csv
+/data/tcga/expression/TCGA_TPM_paired_1.csv
+/data/tcga/samples/paired_logFC_long_filt_100.tsv
+/data/tcga/samples/per_sample_tcga_filt_100.tsv
+/data/tcga/splicing/per_sample_tcga_dpsi.tsv
+
+# Generated supplementary tables
+/outputs/recomputed/
+
+# Python and Jupyter caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/

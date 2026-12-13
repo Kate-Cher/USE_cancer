@@ -1,0 +1,7 @@
+metadata table should contain the following columns:
+1. sample_id
+2. experiment (id of TCGA project or ENCODE KD)
+3. group (experimental group in each experiment, i.e tumor-normal
+Optional columns:
+1. pairs (paired samples)
+2. batch

@@ -1,10 +1,3 @@
-"""Pooled BB tests for the 'Clean significance with b-binom' notebook section.
-
-Definitions are also inserted directly into dpsi_cleaned.ipynb so that section
-is self-contained. Source: test_bb_dpsi in dpsi_distributions.ipynb (cell 24).
-The regression variant is an exploratory dispersion-covariate model, not an
-estimator of biological replicate variation from already pooled counts.
-"""
 import warnings
 import numpy as np
 import pandas as pd
@@ -13,7 +6,7 @@ from scipy.special import gammaln, betaln, digamma, polygamma, expit, logit
 from scipy.optimize import minimize_scalar, minimize
 from statsmodels.stats.multitest import multipletests
 
-# Векторизованный MLE среднего PSI; перенесён из исходной pooled BB-функции.
+
 def _pbb_ll(k, n, eta, rho):
     c = (1 - rho) / rho
     p = expit(eta)
@@ -67,16 +60,16 @@ def _pbb_fit_eta(k, n, eta0, rho, max_iter=100, tol=1e-8):
 
 
 def _pbb_fit_ll(k, n, rho):
-    """Профильный LL и MLE среднего PSI: один параметр p на строку."""
+
     rho = np.broadcast_to(np.asarray(rho, float), (len(k),))
-    rr = rho[:, None]  # broadcasting только по наблюдениям, не по событиям
+    rr = rho[:, None]
     eta = _pbb_fit_eta(k, n, _pbb_start_eta(k, n), rr)
     ll = _pbb_ll(k, n, eta[:, None], rr).sum(axis=1)
     return ll, expit(eta)
 
 
 def _pbb_constant_rho(k, n, logit_bounds):
-    """Одна rho на сравнение: profile MLE под H0 с отдельным p каждого события."""
+
     def objective(z):
         return -_pbb_fit_ll(k, n, expit(z))[0].sum()
     fit = minimize_scalar(objective, bounds=logit_bounds, method='bounded',
@@ -87,7 +80,7 @@ def _pbb_constant_rho(k, n, logit_bounds):
 
 
 def _pbb_lrt(k, n, rho):
-    """Одна и та же rho в H0/H1. Под H1 по одному pooled наблюдению на условие."""
+
     ll0, p0 = _pbb_fit_ll(k, n, rho)
     ll1, p1 = _pbb_fit_ll(k[:, :1], n[:, :1], rho)
     ll2, p2 = _pbb_fit_ll(k[:, 1:], n[:, 1:], rho)
@@ -99,15 +92,7 @@ def _pbb_lrt(k, n, rho):
 
 
 def _pbb_regression_rho(k, n, initial_rho, logit_bounds):
-    """Дисперсионная регрессия по покрытию; profile likelihood H0 по ВСЕМ событиям.
 
-    x = стандартизованный log гармонического pooled покрытия двух условий.
-    rho_i = lo + (hi-lo)*expit(b0+b1*x_i). Такой link сохраняет 0<rho<1.
-    p_i под H0 оценивается отдельно для каждого события, а не регрессируется.
-    Не подгоняем OLS к p-value, |dpsi| или индивидуальной 'известной rho'.
-    Реальные эффекты могут входить в оценку шума: этот вариант не является
-    исправлением отбора p>0.5 и не восстанавливает межрепликовую вариабельность.
-    """
     coverage = 2/(1/n[:, 0] + 1/n[:, 1])
     logcoverage = np.log(coverage)
     center, scale = float(logcoverage.mean()), float(logcoverage.std())
@@ -126,7 +111,7 @@ def _pbb_regression_rho(k, n, initial_rho, logit_bounds):
         ll, p = _pbb_fit_ll(k, n, rho)
         c = (1-rho)/rho
         a, b = (p*c)[:, None], ((1-p)*c)[:, None]
-        # dLL/dc при фиксированном MLE p; envelope theorem для profile LL.
+
         score_c = (p[:, None]*(digamma(k+a)-digamma(a))
                    + (1-p)[:, None]*(digamma(n-k+b)-digamma(b))
                    - digamma(n+c[:, None])+digamma(c[:, None])).sum(axis=1)
@@ -146,41 +131,12 @@ def _pbb_regression_rho(k, n, initial_rho, logit_bounds):
         'reg_logcov_center': center, 'reg_logcov_scale': scale, 'reg_fallback': False}
 
 
-# Бета-биномиальная модель для pooled числителей k и знаменателей n.
-# 1) Скрытая доля Q ~ Beta(a, b); условно K | Q ~ Binomial(n, Q).
-# 2) Параметризуем Beta средним p и дополнительной дисперсией rho:
-#       c = a+b = (1-rho)/rho; a = p*c; b = (1-p)*c.
-#    Тогда E[Q]=p, Var(Q)=rho*p*(1-p),
-#    Var(K)=n*p*(1-p)*(1+(n-1)*rho).
-#    a/b НЕ равны num+0.5 и denom-num+0.5: это не Beta posterior биномиальной доли.
-# 3) Для заданной rho p находится максимизацией BB likelihood. Под H0 у события
-#    один p на оба условия, под H1 — разные p1/p2. Это fitted p, а не обязательно k/n.
-#    Выводимый эффект отдельно: dpsi = k2/n2 - k1/n1, без псевдосчётов.
-# 4) two_pass: общая rho MLE под H0 -> предварительные p -> новая общая rho
-#    по p>0.5, если событий >=min_null_events -> LRT всех событий и BH.
-#    Это прежний исследовательский метод; большой p не доказывает нулевой эффект.
-# 5) regression: вместо второго прохода — profile BB-регрессия rho от покрытия
-#    по всем тестируемым событиям. Она не измеряет потерянную при пулировании
-#    дисперсию реплик и не гарантирует лучшую калибровку.
-# 6) Всё считается РАЗДЕЛЬНО для каждого comparison (рак / RSF-сравнение).
-#    Фильтры: denom>=min_denom в обоих условиях; полностью нулевые/единичные
-#    события не тестируются. BH только по tested=True, остальные padj=NaN.
-#    Порог эффекта влияет лишь на significant, не на семью BH.
-# 7) Дробные счёты: gamma/beta-функции вычисляются, но точной дискретной
-#    вероятностной моделью такой likelihood уже не является. Флаг разрешает
-#    приближение, а не исправляет его. Неопределённость rho в chi2_1 не учтена.
 def test_pooled_bb_dpsi(
     prepared, rho_method='two_pass', min_denom=20., alpha=.05,
     dpsi_cutoff=0., min_null_events=1000, null_p_threshold=.5,
     allow_fractional_counts=False, logit_rho_bounds=(-10., logit(.95)),
 ):
-    """Вернуть (results, diagnostics) для стандартизованной pooled таблицы.
 
-    Требуются event_id, comparison, num_1, denom_1, num_2, denom_2.
-    Дубли не суммируются: вход уже pooled. Формулы/ограничения описаны выше.
-    Границы rho и min_null_events по умолчанию соответствуют test_bb_dpsi
-    из dpsi_distributions, а не другой версии test_dpsi из scripts.
-    """
     required = ['comparison', 'event_id', 'num_1', 'denom_1', 'num_2', 'denom_2']
     missing = set(required)-set(prepared.columns)
     if missing:
@@ -269,7 +225,7 @@ def test_pooled_bb_dpsi(
 
 
 def _pbb_unique_counts(d):
-    """Не складывать повторно уже pooled счёты из размноженных аннотациями строк."""
+
     cols = ['event_id', 'comparison', 'num_1', 'denom_1', 'num_2', 'denom_2']
     d = d.drop_duplicates(cols).copy()
     if d.duplicated(['event_id', 'comparison']).any():
@@ -277,14 +233,8 @@ def _pbb_unique_counts(d):
     return d.reset_index(drop=True)
 
 
-# TCGA уже pooled: одна строка на событие/рак, четыре столбца счётов.
-# Норма = условие 1, опухоль = условие 2; dpsi=опухоль-норма.
-# Не группируем только по event_id: иначе смешались бы разные раки.
-# Не суммируем строки повторно. Из annotation-merge допускаются только
-# точные повторы тех же счётов, которые удаляются, а не складываются.
-# Мета не нужна; cohort/experiment уже задаёт рак.
 def prepare_tcga_pooled(tcga_dpsi):
-    """Подготовить исходную pooled TCGA таблицу, НЕ patient-level таблицу."""
+
     group = 'cohort' if 'cohort' in tcga_dpsi else 'experiment'
     required = ['event_id', group, 'normal_num', 'normal_denom', 'tumor_num', 'tumor_denom']
     if not set(required)<=set(tcga_dpsi.columns):
@@ -299,15 +249,8 @@ def prepare_tcga_pooled(tcga_dpsi):
     return _pbb_unique_counts(d)
 
 
-# RSF в исходной таблице wide: event_id и столбцы siLUC1_num/denom,
-# siLUC1_chx_num/denom, siQKI_num/denom и т.д. Это УЖЕ суммы реплик.
-# Из каждой пары префиксов собираем длинную таблицу с num_1/denom_1,
-# num_2/denom_2. Контроль=1, эксперимент=2; направление всегда exp-control.
-# 13 сравнений: CHX в LUC1, 6 KD без CHX и 6 KD с CHX.
-# Никаких усреднений PSI и повторного суммирования готовых pooled счётов.
-# Мета не нужна: условие определяется именами столбцов.
 def prepare_rsf_pooled(rsf_dpsi, comparisons=None):
-    """Подготовить wide TCGA/kd_dpsi/rsf_dpsi.tsv; не файл готовых p/padj."""
+
     if comparisons is None:
         kd = ['siQKI', 'siPTBP1', 'siILF2', 'siSRSF3', 'siRBFOX2', 'siHNRNPU']
         comparisons = [('siLUC1_chx', 'siLUC1')]+[(x, 'siLUC1') for x in kd]+[(x+'_chx', 'siLUC1_chx') for x in kd]
@@ -327,13 +270,8 @@ def prepare_rsf_pooled(rsf_dpsi, comparisons=None):
     return _pbb_unique_counts(pd.concat(parts, ignore_index=True))
 
 
-# Пулирование TCGA ещё на один уровень: сумма счётов по ракам, одна строка
-# на event_id. Сначала проверяем уникальность event_id/рак, чтобы annotation-
-# merge не задвоил покрытие. Разные счёты одного event_id/рака — ошибка.
-# Затем складываем num/denom, logFC берём медианой по ракам, аннотации — first.
-# Это pooled ΔPSI всех раков, а не медиана ΔPSI и не cancer-specific тест.
 def prepare_tcga_across_cohorts(tcga_dpsi):
-    """Подготовить одну общую BB-семью по pooled TCGA с аннотациями и median logFC."""
+
     cohort = 'cohort' if 'cohort' in tcga_dpsi else 'experiment'
     counts = ['tumor_num', 'tumor_denom', 'normal_num', 'normal_denom']
     required = ['event_id', cohort, 'logFC', *counts]
@@ -354,7 +292,7 @@ def prepare_tcga_across_cohorts(tcga_dpsi):
         raise ValueError('Требуются конечные 0<=num<=denom в обоих условиях.')
     annotation_cols = [c for c in ['gene_id', 'event_type', 'event_compl', 'src',
                                   'src_simple', 'gene_class'] if c in d]
-    # Каждый рак даёт одно значение logFC; точные повторы аннотации не меняют вес.
+
     unique_meta = d[[*keys, 'logFC', *annotation_cols]].drop_duplicates()
     by_cohort = unique_meta.groupby(keys, as_index=False, observed=True).agg(
         {'logFC': 'median', **{c: 'first' for c in annotation_cols}})
@@ -368,7 +306,7 @@ def prepare_tcga_across_cohorts(tcga_dpsi):
     for source, target in [('normal_num', 'num_1'), ('normal_denom', 'denom_1'),
                             ('tumor_num', 'num_2'), ('tumor_denom', 'denom_2')]:
         pooled[target] = pooled[source]
-    # denom уже общий счёт, включающий num. Поэтому НЕ прибавляем num ещё раз.
+
     n1, n2 = pooled.normal_denom.to_numpy(float), pooled.tumor_denom.to_numpy(float)
     pooled['normal_psi'] = np.divide(pooled.normal_num, n1, out=np.full(len(pooled), np.nan), where=n1>0)
     pooled['tumor_psi'] = np.divide(pooled.tumor_num, n2, out=np.full(len(pooled), np.nan), where=n2>0)
